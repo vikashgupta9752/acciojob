@@ -5,7 +5,7 @@
   "installCommand": "npm install",
   "buildCommand": "npm run vercel-build",
   "functions": {
-    "api/index.ts": {
+    "src/app.ts": {
       "maxDuration": 300,
       "includeFiles": "node_modules/.prisma/**"
     }

@@ -16,6 +16,6 @@
     "noImplicitReturns": true,
     "types": ["node"]
   },
-  "include": ["src/**/*", "api/**/*", "prisma/seed.ts", "scripts/**/*"],
+  "include": ["src/**/*", "prisma/seed.ts", "scripts/**/*"],
   "exclude": ["node_modules", "dist", "tests"]
 }

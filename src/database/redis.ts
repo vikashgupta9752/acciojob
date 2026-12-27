@@ -13,7 +13,8 @@ function createRedisClient(label: string, forBullMQ = false): Redis {
   const client = new Redis(env.REDIS_URL, {
     maxRetriesPerRequest: forBullMQ ? null : 3,
     enableReadyCheck: true,
-    lazyConnect: !forBullMQ,
+    lazyConnect: true,
+    connectTimeout: 5000,
     ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
   });
 
@@ -36,5 +37,8 @@ export function createSubscriberClient(): Redis {
 }
 
 export async function closeRedisConnections(): Promise<void> {
-  await Promise.allSettled([redis.quit(), redisPub.quit()]);
+  await Promise.allSettled([
+    redis.status !== 'wait' ? redis.quit() : Promise.resolve(),
+    redisPub.status !== 'wait' ? redisPub.quit() : Promise.resolve(),
+  ]);
 }

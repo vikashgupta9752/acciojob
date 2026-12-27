@@ -20,22 +20,25 @@ import { supportRouter } from './modules/support/support.routes.js';
 import { usersRouter } from './modules/users/users.routes.js';
 import { AuthenticatedRequest } from './types/index.js';
 
+function resolveCjsDefault<T>(mod: unknown): T {
+  const candidate = mod as { default?: T };
+  return candidate?.default ?? (mod as T);
+}
+
 export function createApp() {
   const app = express();
 
-  const helmetMiddleware =
-    (helmet as unknown as { default?: (opts?: Record<string, unknown>) => express.RequestHandler })
-      .default ??
-    (helmet as unknown as (opts?: Record<string, unknown>) => express.RequestHandler);
-  app.use(helmetMiddleware({ contentSecurityPolicy: false }));
-  app.use(cors());
+  const helmetFn = resolveCjsDefault<(opts?: Record<string, unknown>) => express.RequestHandler>(
+    helmet
+  );
+  const corsFn = resolveCjsDefault<() => express.RequestHandler>(cors);
+  const pinoHttpFn = resolveCjsDefault<(opts?: unknown) => express.RequestHandler>(pinoHttp);
+
+  app.use(helmetFn({ contentSecurityPolicy: false }));
+  app.use(corsFn());
 
   if (env.NODE_ENV !== 'test') {
-    app.use(
-      (pinoHttp as unknown as (opts: unknown) => express.RequestHandler)({
-        logger,
-      })
-    );
+    app.use(pinoHttpFn({ logger }));
   }
 
   // Capture raw body bytes BEFORE JSON parsing for strict HMAC webhook signature verification
@@ -49,9 +52,24 @@ export function createApp() {
   );
 
   app.get('/health', async (_req: Request, res: Response) => {
+    const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label} check timed out after ${ms}ms`)), ms)
+        ),
+      ]);
+
     try {
-      await prisma.$queryRaw`SELECT 1`;
-      const pong = await redis.ping();
+      if (process.env.VERCEL && !process.env.DATABASE_URL) {
+        throw new Error('DATABASE_URL environment variable is not configured');
+      }
+      if (process.env.VERCEL && !process.env.REDIS_URL) {
+        throw new Error('REDIS_URL environment variable is not configured');
+      }
+
+      await withTimeout(prisma.$queryRaw`SELECT 1`, 3000, 'PostgreSQL');
+      const pong = await withTimeout(redis.ping(), 3000, 'Redis');
       res.status(200).json({
         success: true,
         status: 'ok',
@@ -87,7 +105,7 @@ export function createApp() {
     res.json(openApiSpec);
   });
 
-  // Serve Swagger UI HTML referencing CDN assets so /docs works on Vercel serverless (where express.static is ignored) as well as Docker/local
+  // Serve Swagger UI HTML referencing CDN assets so /docs works on Vercel serverless as well as Docker/local
   app.get('/docs', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(`<!DOCTYPE html>
@@ -131,3 +149,6 @@ export function createApp() {
 
   return app;
 }
+
+const app = createApp();
+export default app;

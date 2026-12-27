@@ -1,4 +1,5 @@
 import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
 import { createBullMQConnection } from '../database/redis.js';
 
 export const QUEUE_NAMES = {
@@ -24,37 +25,54 @@ export interface OrderEventJobData {
   payload: Record<string, unknown>;
 }
 
-const connection = createBullMQConnection();
+let connectionInstance: Redis | null = null;
+const initializedQueues: Array<Queue<unknown>> = [];
 
-export const dispatchQueue = new Queue<DispatchJobData>(QUEUE_NAMES.DISPATCH, {
-  connection,
-  defaultJobOptions: {
-    removeOnComplete: 500,
-    removeOnFail: 500,
-  },
-});
+function getConnection(): Redis {
+  if (!connectionInstance) {
+    connectionInstance = createBullMQConnection();
+  }
+  return connectionInstance;
+}
 
-export const offerExpiryQueue = new Queue<OfferExpiryJobData>(QUEUE_NAMES.OFFER_EXPIRY, {
-  connection,
-  defaultJobOptions: {
-    removeOnComplete: 500,
-    removeOnFail: 500,
-  },
-});
+/**
+ * Lazily instantiates BullMQ queues on first operation so importing app.ts
+ * in serverless environments does not eagerly open Redis connections at boot.
+ */
+function createLazyQueue<T>(name: string): Queue<T> {
+  let instance: Queue<T> | null = null;
 
-export const orderEventsQueue = new Queue<OrderEventJobData>(QUEUE_NAMES.ORDER_EVENTS, {
-  connection,
-  defaultJobOptions: {
-    removeOnComplete: 500,
-    removeOnFail: 500,
-  },
-});
+  const getInstance = (): Queue<T> => {
+    if (!instance) {
+      instance = new Queue<T>(name, {
+        connection: getConnection(),
+        defaultJobOptions: {
+          removeOnComplete: 500,
+          removeOnFail: 500,
+        },
+      });
+      initializedQueues.push(instance as Queue<unknown>);
+    }
+    return instance;
+  };
+
+  return new Proxy({} as Queue<T>, {
+    get(_target, prop) {
+      const target = getInstance();
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+export const dispatchQueue = createLazyQueue<DispatchJobData>(QUEUE_NAMES.DISPATCH);
+export const offerExpiryQueue = createLazyQueue<OfferExpiryJobData>(QUEUE_NAMES.OFFER_EXPIRY);
+export const orderEventsQueue = createLazyQueue<OrderEventJobData>(QUEUE_NAMES.ORDER_EVENTS);
 
 export async function closeQueues(): Promise<void> {
-  await Promise.allSettled([
-    dispatchQueue.close(),
-    offerExpiryQueue.close(),
-    orderEventsQueue.close(),
-    connection.quit(),
-  ]);
+  await Promise.allSettled(initializedQueues.map((q) => q.close()));
+  if (connectionInstance) {
+    await connectionInstance.quit().catch(() => {});
+    connectionInstance = null;
+  }
 }

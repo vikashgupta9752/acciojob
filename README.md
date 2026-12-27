@@ -230,7 +230,7 @@ Configurable via environment variables: `SIM_RIDERS=100`, `SIM_ORDERS=240`, `SIM
 
 ### Option A: Deploy API to Vercel (Serverless + Fluid Compute)
 
-This repository includes [`api/index.ts`](api/index.ts) and [`vercel.json`](vercel.json) so the Express API deploys to Vercel with zero manual bundling:
+This repository includes a default Express export in [`src/app.ts`](src/app.ts) and [`vercel.json`](vercel.json) so the Express API deploys to Vercel with zero manual bundling:
 
 1. Push the repository to GitHub (`https://github.com/vikashgupta9752/acciojob`).
 2. Provision a managed **PostgreSQL** database (e.g., Neon, Supabase, or Vercel Marketplace Postgres) and a managed **Redis** instance (e.g., Upstash Redis with `rediss://` TLS URL).
