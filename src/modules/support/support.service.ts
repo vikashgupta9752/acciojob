@@ -1,4 +1,3 @@
-import OpenAI from 'openai';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
@@ -21,12 +20,29 @@ export const askSupportSchema = z
     orderId: (v.order_id ?? v.orderId)!,
   }));
 
-const openAiToolDefinitions: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+interface OpenAiToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+interface OpenAiChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | null;
+  tool_calls?: OpenAiToolCall[];
+  tool_call_id?: string;
+}
+
+const openAiToolDefinitions = [
   {
-    type: 'function',
+    type: 'function' as const,
     function: {
       name: 'getOrderStatus',
-      description: 'Retrieve the current status, payment status, items, and metadata of an order from PostgreSQL.',
+      description:
+        'Retrieve the current status, payment status, items, and metadata of an order from PostgreSQL.',
       parameters: {
         type: 'object',
         properties: { orderId: { type: 'string' } },
@@ -35,7 +51,7 @@ const openAiToolDefinitions: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     },
   },
   {
-    type: 'function',
+    type: 'function' as const,
     function: {
       name: 'getRiderLocation',
       description: 'Retrieve the live rider GPS coordinates and distance from Redis GEO.',
@@ -47,7 +63,7 @@ const openAiToolDefinitions: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     },
   },
   {
-    type: 'function',
+    type: 'function' as const,
     function: {
       name: 'getOrderTimeline',
       description: 'Retrieve the chronological status transition history of the order.',
@@ -59,7 +75,7 @@ const openAiToolDefinitions: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     },
   },
   {
-    type: 'function',
+    type: 'function' as const,
     function: {
       name: 'calculateDeliveryETA',
       description: 'Calculate estimated time of arrival in minutes using live coordinates.',
@@ -71,7 +87,7 @@ const openAiToolDefinitions: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     },
   },
   {
-    type: 'function',
+    type: 'function' as const,
     function: {
       name: 'classifyDelayReason',
       description: 'Classify operational delay reason and persist it for operations analytics.',
@@ -119,7 +135,12 @@ function buildDeterministicAnswer(
     parts.push('We are assigning the nearest available rider to pick up your order.');
   }
 
-  if (etaData && etaData.etaMinutes !== null && statusData.status !== 'DELIVERED' && statusData.status !== 'CANCELLED') {
+  if (
+    etaData &&
+    etaData.etaMinutes !== null &&
+    statusData.status !== 'DELIVERED' &&
+    statusData.status !== 'CANCELLED'
+  ) {
     parts.push(`Estimated delivery time is ${etaData.etaMinutes} minutes.`);
   }
 
@@ -168,8 +189,7 @@ export async function askCustomerSupport(
 
   if (env.OPENAI_API_KEY) {
     try {
-      const client = new OpenAI({ apiKey: env.OPENAI_API_KEY });
-      const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+      const messages: OpenAiChatMessage[] = [
         {
           role: 'system',
           content:
@@ -182,14 +202,29 @@ export async function askCustomerSupport(
       ];
 
       for (let step = 0; step < 4; step++) {
-        const completion = await client.chat.completions.create({
-          model: env.OPENAI_MODEL,
-          messages,
-          tools: openAiToolDefinitions,
-          tool_choice: 'auto',
+        const response = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+          },
+          body: JSON.stringify({
+            model: env.OPENAI_MODEL,
+            messages,
+            tools: openAiToolDefinitions,
+            tool_choice: 'auto',
+          }),
         });
 
-        const msg = completion.choices[0]?.message;
+        if (!response.ok) {
+          throw new Error(`OpenAI API responded with status ${response.status}`);
+        }
+
+        const completion = (await response.json()) as {
+          choices?: Array<{ message?: OpenAiChatMessage }>;
+        };
+
+        const msg = completion.choices?.[0]?.message;
         if (!msg) break;
         messages.push(msg);
 
