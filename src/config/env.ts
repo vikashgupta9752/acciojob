@@ -3,6 +3,16 @@ import { z } from 'zod';
 
 dotenv.config();
 
+const rawEnv = {
+  ...process.env,
+  DATABASE_URL:
+    process.env.DATABASE_URL_POOLED ??
+    process.env.POSTGRES_PRISMA_URL ??
+    process.env.DATABASE_URL ??
+    process.env.POSTGRES_URL,
+  REDIS_URL: process.env.REDIS_URL ?? process.env.KV_URL,
+};
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
@@ -37,7 +47,7 @@ const envSchema = z.object({
     .transform((v) => v === 'true'),
 });
 
-const parsed = envSchema.safeParse(process.env);
+const parsed = envSchema.safeParse(rawEnv);
 
 if (!parsed.success) {
   console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);

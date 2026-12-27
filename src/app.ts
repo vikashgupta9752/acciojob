@@ -60,11 +60,19 @@ export function createApp() {
         ),
       ]);
 
+    const hasDb = Boolean(
+      process.env.DATABASE_URL_POOLED ||
+        process.env.POSTGRES_PRISMA_URL ||
+        process.env.DATABASE_URL ||
+        process.env.POSTGRES_URL
+    );
+    const hasRedis = Boolean(process.env.REDIS_URL || process.env.KV_URL);
+
     try {
-      if (process.env.VERCEL && !process.env.DATABASE_URL) {
+      if (process.env.VERCEL && !hasDb) {
         throw new Error('DATABASE_URL environment variable is not configured');
       }
-      if (process.env.VERCEL && !process.env.REDIS_URL) {
+      if (process.env.VERCEL && !hasRedis) {
         throw new Error('REDIS_URL environment variable is not configured');
       }
 
@@ -90,7 +98,81 @@ export function createApp() {
     }
   });
 
-  app.get('/', (_req: Request, res: Response) => {
+  app.get('/', (req: Request, res: Response) => {
+    const accept = req.headers.accept ?? '';
+    if (accept.includes('text/html') && !accept.startsWith('application/json')) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.status(200).send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomato Live — Order Dispatch & Live Tracking API</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #0b0f17; color: #e5e7eb; margin: 0; padding: 32px 20px; }
+    .wrap { max-width: 860px; margin: 0 auto; }
+    .card { background: #131a26; border: 1px solid #243044; border-radius: 14px; padding: 24px; margin-bottom: 20px; }
+    h1 { margin: 0 0 8px; font-size: 28px; color: #fff; }
+    .sub { color: #9ca3af; margin: 0 0 20px; }
+    .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    .btn { display: inline-block; padding: 10px 16px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 14px; }
+    .btn-primary { background: #ef4444; color: #fff; }
+    .btn-secondary { background: #1f2937; color: #e5e7eb; border: 1px solid #374151; }
+    .badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: #1f2937; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
+    .ok .dot { background: #22c55e; }
+    .warn .dot { background: #f59e0b; }
+    code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 13px; color: #fca5a5; }
+    ul { margin: 12px 0 0; padding-left: 20px; color: #cbd5e1; line-height: 1.7; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Tomato Live: Order Dispatch & Live Tracking</h1>
+      <p class="sub">Production-grade food delivery dispatch, HMAC webhook verification, Redis GEO tracking, SSE streaming, and AI support backend.</p>
+      <div class="row">
+        <a class="btn btn-primary" href="/docs">Open Swagger API Docs (/docs)</a>
+        <a class="btn btn-secondary" href="/docs.json">OpenAPI Spec (/docs.json)</a>
+        <a class="btn btn-secondary" href="/health">Health JSON (/health)</a>
+        <span id="healthBadge" class="badge"><span class="dot"></span><span id="healthText">Checking Postgres & Redis...</span></span>
+      </div>
+    </div>
+    <div class="card">
+      <strong>Core Endpoints</strong>
+      <ul>
+        <li><code>POST /api/auth/register</code> &amp; <code>POST /api/auth/login</code> — JWT RBAC (CUSTOMER, RESTAURANT, RIDER, ADMIN)</li>
+        <li><code>POST /api/orders</code> — Idempotent order creation (<code>Idempotency-Key</code>) + server total</li>
+        <li><code>POST /api/payments/webhook</code> — Raw-body HMAC-SHA256 verification + replay guard</li>
+        <li><code>POST /api/riders/:id/location</code> &amp; <code>GET /api/riders/:id/offers</code> — Redis GEO + BullMQ dispatch</li>
+        <li><code>POST /api/riders/:id/offers/:offerId/accept</code> — Row-locked atomic assignment (30s TTL)</li>
+        <li><code>GET /api/orders/:id/track</code> — Live SSE tracking stream + Haversine ETA</li>
+        <li><code>POST /api/support/ask</code> — Grounded AI support + delay classification</li>
+      </ul>
+    </div>
+  </div>
+  <script>
+    fetch('/health').then(async (r) => {
+      const data = await r.json();
+      const badge = document.getElementById('healthBadge');
+      const text = document.getElementById('healthText');
+      if (r.ok && data.status === 'ok') {
+        badge.classList.add('ok');
+        text.textContent = 'Postgres & Redis Connected';
+      } else {
+        badge.classList.add('warn');
+        text.textContent = 'Setup needed: ' + (data?.error?.message || 'Check /health');
+      }
+    }).catch(() => {
+      document.getElementById('healthText').textContent = 'Health check failed';
+    });
+  </script>
+</body>
+</html>`);
+      return;
+    }
+
     res.status(200).json({
       success: true,
       service: 'Tomato Live: Order Dispatch and Live Tracking System',
