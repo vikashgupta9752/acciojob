@@ -23,7 +23,11 @@ import { AuthenticatedRequest } from './types/index.js';
 export function createApp() {
   const app = express();
 
-  app.use(helmet({ contentSecurityPolicy: false }));
+  const helmetMiddleware =
+    (helmet as unknown as { default?: (opts?: Record<string, unknown>) => express.RequestHandler })
+      .default ??
+    (helmet as unknown as (opts?: Record<string, unknown>) => express.RequestHandler);
+  app.use(helmetMiddleware({ contentSecurityPolicy: false }));
   app.use(cors());
 
   if (env.NODE_ENV !== 'test') {
